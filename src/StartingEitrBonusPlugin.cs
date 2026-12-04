@@ -1,5 +1,6 @@
 using BepInEx;
 using BepInEx.Configuration;
+using BepInEx.Logging;
 using HarmonyLib;
 
 namespace StartingEitrBonus;
@@ -9,15 +10,18 @@ public sealed class StartingEitrBonusPlugin : BaseUnityPlugin
 {
     public const string PluginGuid = "badbatch.valheim.startingeitrbonus";
     public const string PluginName = "Starting Eitr Bonus";
-    public const string PluginVersion = "1.0.4";
+    public const string PluginVersion = "1.1.0";
 
     internal static ConfigEntry<bool> ModEnabled = null!;
     internal static ConfigEntry<float> BaseEitrBonus = null!;
+    internal static ConfigEntry<bool> CustomRecipesEnabled = null!;
+    internal static ManualLogSource PluginLogger = null!;
 
     private readonly Harmony _harmony = new(PluginGuid);
 
     private void Awake()
     {
+        PluginLogger = Logger;
         ModEnabled = Config.Bind(
             "General",
             "Enabled",
@@ -32,7 +36,14 @@ public sealed class StartingEitrBonusPlugin : BaseUnityPlugin
                 "Amount of base Eitr to add before food bonuses. Set to 0 to keep vanilla behavior.",
                 new AcceptableValueRange<float>(0f, 250f)));
 
+        CustomRecipesEnabled = Config.Bind(
+            "Recipes",
+            "Enabled",
+            true,
+            "Add the Dandelion Jam, Thistle Tea, and Sweet Thistle Pie recipes.");
+
         PatchTotalFoodValue();
+        PatchCustomRecipes();
         Logger.LogInfo($"{PluginName} {PluginVersion} loaded. Base Eitr bonus: {BaseEitrBonus.Value}");
     }
 
@@ -89,6 +100,46 @@ public sealed class StartingEitrBonusPlugin : BaseUnityPlugin
 
         var postfix = new HarmonyMethod(typeof(PlayerGetTotalFoodValuePatch), nameof(PlayerGetTotalFoodValuePatch.Postfix));
         _harmony.Patch(targetMethod, postfix: postfix);
+    }
+
+    private void PatchCustomRecipes()
+    {
+        var targetMethod = AccessTools.Method(typeof(ObjectDB), "Awake");
+        if (targetMethod == null)
+        {
+            Logger.LogError("Could not find ObjectDB.Awake. Custom food recipes were not registered.");
+            return;
+        }
+
+        var postfix = new HarmonyMethod(typeof(CustomFoodRecipes), nameof(CustomFoodRecipes.ObjectDbPopulationPostfix));
+        _harmony.Patch(targetMethod, postfix: postfix);
+
+        var copyOtherDatabase = AccessTools.Method(typeof(ObjectDB), "CopyOtherDB");
+        if (copyOtherDatabase != null)
+        {
+            var copyPostfix = new HarmonyMethod(
+                typeof(CustomFoodRecipes),
+                nameof(CustomFoodRecipes.ObjectDbPopulationPostfix));
+            _harmony.Patch(copyOtherDatabase, postfix: copyPostfix);
+        }
+
+        var sceneAwake = AccessTools.Method(typeof(ZNetScene), "Awake");
+        if (sceneAwake != null)
+        {
+            var scenePostfix = new HarmonyMethod(
+                typeof(CustomFoodRecipes),
+                nameof(CustomFoodRecipes.ZNetScenePopulationPostfix));
+            _harmony.Patch(sceneAwake, postfix: scenePostfix);
+        }
+
+        var sceneStart = AccessTools.Method(typeof(ZNetScene), "Start");
+        if (sceneStart != null)
+        {
+            var scenePostfix = new HarmonyMethod(
+                typeof(CustomFoodRecipes),
+                nameof(CustomFoodRecipes.ZNetScenePopulationPostfix));
+            _harmony.Patch(sceneStart, postfix: scenePostfix);
+        }
     }
 }
 
